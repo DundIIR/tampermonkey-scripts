@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Скрытие сообщений (Claude + ChatGPT)
 // @namespace    http://tampermonkey.net/
-// @version      1.0.8
+// @version      1.0.9
 // @description  Скрывает сообщения ассистента через blur на Claude и ChatGPT
 // @author       DundIIR
 // @match        https://claude.ai/*
@@ -54,7 +54,8 @@
     const btn = document.createElement('button');
     btn.className = 'hide-msg-btn ' + btnClass;
     btn.setAttribute('type', 'button');
-    btn.setAttribute('aria-label', 'Hide message');
+    btn.setAttribute('aria-label', 'Скрыть сообщение');
+    btn.title = 'Скрыть сообщение';
     btn.innerHTML = EYE_OPEN;
 
     let hidden = false;
@@ -64,7 +65,8 @@
       content.style.cursor = hidden ? 'pointer' : '';
       content.style.userSelect = hidden ? 'none' : '';
       btn.innerHTML = hidden ? EYE_OFF : EYE_OPEN;
-      btn.setAttribute('aria-label', hidden ? 'Show message' : 'Hide message');
+      btn.title = hidden ? 'Показать сообщение' : 'Скрыть сообщение';
+      btn.setAttribute('aria-label', btn.title);
     };
 
     content.addEventListener('click', () => {
@@ -82,7 +84,8 @@
     const btn = document.createElement('button');
     btn.className = 'delete-msg-btn ' + btnClass;
     btn.setAttribute('type', 'button');
-    btn.setAttribute('aria-label', 'Delete message');
+    btn.setAttribute('aria-label', 'Удалить сообщение');
+    btn.title = 'Удалить сообщение';
     btn.innerHTML = TRASH;
 
     let deleted = false;
@@ -91,7 +94,8 @@
       container.style.display = deleted ? 'none' : '';
       btn.innerHTML = deleted ? RESTORE : TRASH;
       btn.style.color = deleted ? '#ef4444' : '';
-      btn.setAttribute('aria-label', deleted ? 'Restore message' : 'Delete message');
+      btn.title = deleted ? 'Восстановить сообщение' : 'Удалить сообщение';
+      btn.setAttribute('aria-label', btn.title);
     };
 
     actionBar.appendChild(btn);
@@ -109,17 +113,37 @@
     });
   }
 
+  function findGPTContent(actionBar) {
+    const contentSelector = '.markdown, .prose, [data-testid="message-content"], [data-testid="assistant-message"]';
+    const assistantActions = actionBar.querySelector('[aria-label="Оценить ответ"], [aria-label="Прочитать вслух"], [aria-label="Сгенерировать ответ заново"], [aria-label="Read aloud"], [aria-label="Regenerate response"]');
+    let scope = actionBar.parentElement;
+
+    while (scope && scope !== document.body) {
+      const messages = scope.querySelectorAll('[data-message-author-role]');
+      if (messages.length > 1) return null;
+      if (messages.length === 1) {
+        const message = messages[0];
+        if (message.getAttribute('data-message-author-role') !== 'assistant') return null;
+        return message.querySelector(contentSelector) || (message.contains(actionBar) ? null : message);
+      }
+
+      const actionBars = scope.querySelectorAll('.turn-action-controls');
+      if (actionBars.length > 1) return null;
+      const content = scope.querySelector(contentSelector);
+      if (assistantActions && content) return content;
+      scope = scope.parentElement;
+    }
+    return null;
+  }
+
   function addGPTButtons() {
     document.querySelectorAll('.turn-action-controls, [aria-label="Действия с ответом"], [aria-label="Copy, talk, and more"]').forEach(actionBar => {
-      const agentTurn = actionBar.closest('.agent-turn, [data-testid^="conversation-turn-"], article');
-      if (!agentTurn) return;
-      const assistantMessage = agentTurn.querySelector('[data-message-author-role="assistant"]');
-      if (!assistantMessage && agentTurn.querySelector('[data-message-author-role="user"]')) return;
-      const content = (assistantMessage || agentTurn).querySelector('.markdown');
+      const content = findGPTContent(actionBar);
       if (!content) return;
-      const btnClass = 'text-token-text-secondary hover:bg-token-bg-secondary rounded-lg flex items-center justify-center h-8 w-8';
-      addButton(actionBar, content, btnClass);
-      addDeleteButton(actionBar, content, btnClass);
+      const innerBar = actionBar.firstElementChild?.classList.contains('flex') ? actionBar.firstElementChild : actionBar;
+      const btnClass = 'no-drag cursor-interaction button-icon flex items-center justify-center rounded-full p-0.5 text-tertiary hover:bg-secondary-ghost-hover';
+      addButton(innerBar, content, btnClass);
+      addDeleteButton(innerBar, content, btnClass);
     });
   }
 
