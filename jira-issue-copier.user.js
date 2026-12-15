@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Кнопки копирования задач Jira
 // @namespace    http://tampermonkey.net/
-// @version      1.3.3
-// @description  Копирует ссылки, номера, названия и полные описания задач Jira
+// @version      1.3.4
+// @description  Копирует данные задач Jira и позволяет отмечать задачи на ревью
 // @author       DundIIR
 // @match        https://jira.silaunion.ru/*
 // @grant        none
@@ -12,6 +12,61 @@
 
 (function() {
     'use strict';
+
+    const REVIEW_STORAGE_KEY = 'jira-issue-copier:reviewed-issues';
+    const reviewKeyGetters = new WeakMap();
+    const reviewedIssues = loadReviewedIssues();
+    const REVIEW_ICON = '<svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:block;pointer-events:none;"><circle cx="10" cy="10" r="8.5" fill="var(--jira-review-fill)" stroke="currentColor" stroke-width="1.5"/><path d="m6 10 2.5 2.5L14 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    function loadReviewedIssues() {
+        try {
+            const keys = JSON.parse(sessionStorage.getItem(REVIEW_STORAGE_KEY) || '[]');
+            return new Set(Array.isArray(keys) ? keys.filter(key => typeof key === 'string') : []);
+        } catch {
+            return new Set();
+        }
+    }
+
+    function syncReviewButtons() {
+        document.querySelectorAll('.jira-issue-review-btn').forEach(btn => {
+            const key = reviewKeyGetters.get(btn)?.();
+            const reviewed = reviewedIssues.has(key);
+            const title = reviewed ? 'Задача уже на ревью — снять отметку' : 'Отметить задачу как взятую на ревью';
+            btn.disabled = !key;
+            btn.title = title;
+            btn.setAttribute('aria-label', title);
+            btn.setAttribute('aria-pressed', String(reviewed));
+            btn.style.setProperty('--jira-review-fill', reviewed ? '#108548' : '#ffffff');
+            btn.style.color = reviewed ? '#ffffff' : '#737278';
+        });
+    }
+
+    function createReviewButton(getKey) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'jira-issue-review-btn';
+        btn.innerHTML = REVIEW_ICON;
+        btn.style.cssText = 'margin-right:6px;padding:2px;background:none;border:none;border-radius:50%;cursor:pointer;vertical-align:middle;flex-shrink:0;';
+        reviewKeyGetters.set(btn, getKey);
+        btn.addEventListener('mousedown', e => e.stopPropagation());
+        btn.addEventListener('pointerdown', e => e.stopPropagation());
+        btn.addEventListener('dblclick', e => e.stopPropagation());
+        btn.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            const key = getKey();
+            if (!key) return;
+            if (reviewedIssues.has(key)) reviewedIssues.delete(key);
+            else reviewedIssues.add(key);
+            try {
+                sessionStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify([...reviewedIssues]));
+            } catch {
+                console.warn('Jira: не удалось сохранить отметки ревью в sessionStorage. Отметки сохранятся только до обновления страницы.');
+            }
+            syncReviewButtons();
+        });
+        return btn;
+    }
 
     const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" style="vertical-align:middle;pointer-events:none;"><path fill="currentColor" d="M10 0H2a2 2 0 0 0-2 2v10h2V2h8V0Zm3 4H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 10H6V6h7v8Z"></path></svg>';
     const LINK_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" style="vertical-align:middle;pointer-events:none;"><path fill="currentColor" d="M6.5 9.5a1 1 0 0 0 1.42 1.42l3-3a2.5 2.5 0 1 0-3.54-3.54l-1 1a1 1 0 1 0 1.42 1.42l1-1a.5.5 0 1 1 .7.7l-3 3a.5.5 0 0 1-.7 0 1 1 0 0 0-1.3-.02Zm3-3a1 1 0 0 0-1.42-1.42l-3 3a2.5 2.5 0 1 0 3.54 3.54l1-1a1 1 0 1 0-1.42-1.42l-1 1a.5.5 0 1 1-.7-.7l3-3a.5.5 0 0 1 .7 0 1 1 0 0 0 1.3.02Z"></path></svg>';
@@ -126,7 +181,7 @@
             LINK_ICON,
             () => getIssueLink(detailEl)
         );
-        buttons.append(copyBtn, linkBtn, createFullIssueButton(() => detailEl.dataset.issuekey));
+        buttons.append(copyBtn, linkBtn, createFullIssueButton(() => detailEl.dataset.issuekey), createReviewButton(() => detailEl.dataset.issuekey));
         keyGroup.insertAdjacentElement('afterend', buttons);
     }
 
@@ -152,7 +207,9 @@
             const fullCopyBtn = createFullIssueButton(() => card.dataset.issueKey);
             fullCopyBtn.style.marginRight = '0';
             fullCopyBtn.addEventListener('mousedown', e => e.stopPropagation());
-            keyEl.append(btn, fullCopyBtn);
+            const reviewBtn = createReviewButton(() => card.dataset.issueKey);
+            reviewBtn.style.marginRight = '0';
+            keyEl.append(btn, fullCopyBtn, reviewBtn);
         });
     }
 
@@ -160,15 +217,21 @@
         if (!/^\/browse\/[^/]+\/?$/.test(location.pathname)) return;
 
         const keyEl = document.getElementById('key-val');
-        if (!keyEl || keyEl.parentElement.querySelector('.jira-issue-full-copy-btn')) return;
+        if (!keyEl) return;
 
-        keyEl.insertAdjacentElement('afterend', createFullIssueButton(() => keyEl.textContent.trim()));
+        if (!keyEl.parentElement.querySelector('.jira-issue-full-copy-btn')) {
+            keyEl.insertAdjacentElement('afterend', createFullIssueButton(() => keyEl.textContent.trim()));
+        }
+        if (!keyEl.parentElement.querySelector('.jira-issue-review-btn')) {
+            keyEl.insertAdjacentElement('afterend', createReviewButton(() => keyEl.textContent.trim()));
+        }
     }
 
     function addButtons() {
         addButton();
         addCardButtons();
         addIssuePageButton();
+        syncReviewButtons();
     }
 
     const observer = new MutationObserver(addButtons);
