@@ -16,28 +16,69 @@
     const REVIEW_STORAGE_KEY = 'jira-issue-copier:reviewed-issues';
     const reviewKeyGetters = new WeakMap();
     const reviewedIssues = loadReviewedIssues();
-    const REVIEW_ICON = '<svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:block;pointer-events:none;"><circle cx="10" cy="10" r="8.5" fill="var(--jira-review-fill)" stroke="currentColor" stroke-width="1.5"/><path d="m6 10 2.5 2.5L14 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const REVIEW_ICON = '<svg width="16" height="16" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:block;pointer-events:none;"><circle cx="10" cy="10" r="8.5" fill="var(--jira-review-fill)" stroke="currentColor" stroke-width="1.5"/><path d="m6 10 2.5 2.5L14 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     function loadReviewedIssues() {
         try {
-            const keys = JSON.parse(sessionStorage.getItem(REVIEW_STORAGE_KEY) || '[]');
-            return new Set(Array.isArray(keys) ? keys.filter(key => typeof key === 'string') : []);
+            const entries = JSON.parse(sessionStorage.getItem(REVIEW_STORAGE_KEY) || '[]');
+            const states = new Map();
+            if (!Array.isArray(entries)) return states;
+            for (const entry of entries) {
+                // Старые отметки без указания автора считаем собственным ревью.
+                if (typeof entry === 'string') states.set(entry, 'mine');
+                else if (Array.isArray(entry) && typeof entry[0] === 'string' && ['mine', 'other'].includes(entry[1])) {
+                    states.set(entry[0], entry[1]);
+                }
+            }
+            return states;
         } catch {
-            return new Set();
+            return new Map();
         }
     }
 
+    function isReviewName(name) {
+        return /^(?:on\s+review|review|ревью|на\s+ревью)$/i.test((name || '').trim());
+    }
+
+    function getBoardReviewVisibility() {
+        const headers = [...document.querySelectorAll('#ghx-column-headers > .ghx-column')];
+        const reviewHeaders = headers.filter(header => isReviewName(header.querySelector('.ghx-column-title')?.textContent));
+        const reviewIds = new Set(reviewHeaders.map(header => header.dataset.id).filter(Boolean));
+        const visibility = new Map();
+        document.querySelectorAll('.ghx-issue[data-issue-key]').forEach(card => {
+            const column = card.closest('.ghx-column');
+            if (!column) return;
+            // В некоторых версиях Jira у колонок swimlane нет data-id: используем порядок заголовков.
+            const columns = [...column.parentElement.children].filter(el => el.classList.contains('ghx-column'));
+            const inReview = column.dataset.id
+                ? reviewIds.has(column.dataset.id)
+                : reviewHeaders.includes(headers[columns.indexOf(column)]);
+            const key = card.dataset.issueKey;
+            visibility.set(key, visibility.get(key) === true || inReview);
+        });
+        return visibility;
+    }
+
     function syncReviewButtons() {
+        const boardVisibility = getBoardReviewVisibility();
         document.querySelectorAll('.jira-issue-review-btn').forEach(btn => {
             const key = reviewKeyGetters.get(btn)?.();
-            const reviewed = reviewedIssues.has(key);
-            const title = reviewed ? 'Задача уже на ревью — снять отметку' : 'Отметить задачу как взятую на ревью';
+            const state = reviewedIssues.get(key);
+            const title = state === 'mine'
+                ? 'Ревьюил я. Нажмите: ревьюил другой'
+                : state === 'other'
+                    ? 'Ревьюил другой. Нажмите: ещё не смотрели'
+                    : 'Ещё не смотрели. Нажмите: ревьюил я';
+            const detail = btn.closest('#ghx-detail-issue');
+            const status = (detail || document).querySelector('#status-val');
+            const visible = boardVisibility.get(key) ?? isReviewName(status?.textContent);
+            btn.style.display = visible ? 'inline-flex' : 'none';
             btn.disabled = !key;
             btn.title = title;
             btn.setAttribute('aria-label', title);
-            btn.setAttribute('aria-pressed', String(reviewed));
-            btn.style.setProperty('--jira-review-fill', reviewed ? '#108548' : '#ffffff');
-            btn.style.color = reviewed ? '#ffffff' : '#737278';
+            btn.setAttribute('aria-pressed', String(Boolean(state)));
+            btn.style.setProperty('--jira-review-fill', state === 'mine' ? '#108548' : state === 'other' ? '#f5cd47' : '#ffffff');
+            btn.style.color = state === 'mine' ? '#ffffff' : state === 'other' ? '#664d00' : '#737278';
         });
     }
 
@@ -46,7 +87,7 @@
         btn.type = 'button';
         btn.className = 'jira-issue-review-btn';
         btn.innerHTML = REVIEW_ICON;
-        btn.style.cssText = 'margin-right:6px;padding:2px;background:none;border:none;border-radius:50%;cursor:pointer;vertical-align:middle;flex-shrink:0;';
+        btn.style.cssText = 'display:none;margin-right:4px;padding:1px;background:none;border:none;border-radius:50%;cursor:pointer;vertical-align:middle;flex-shrink:0;';
         reviewKeyGetters.set(btn, getKey);
         btn.addEventListener('mousedown', e => e.stopPropagation());
         btn.addEventListener('pointerdown', e => e.stopPropagation());
@@ -56,8 +97,9 @@
             e.stopPropagation();
             const key = getKey();
             if (!key) return;
-            if (reviewedIssues.has(key)) reviewedIssues.delete(key);
-            else reviewedIssues.add(key);
+            const state = reviewedIssues.get(key);
+            if (state === 'other') reviewedIssues.delete(key);
+            else reviewedIssues.set(key, state === 'mine' ? 'other' : 'mine');
             try {
                 sessionStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify([...reviewedIssues]));
             } catch {
@@ -235,6 +277,12 @@
     }
 
     const observer = new MutationObserver(addButtons);
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-issue-key', 'data-issuekey', 'data-id']
+    });
     addButtons();
 })();
