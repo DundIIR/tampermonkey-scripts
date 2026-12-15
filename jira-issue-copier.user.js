@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Кнопки копирования задач Jira
 // @namespace    http://tampermonkey.net/
-// @version      1.4.5
+// @version      1.4.6
 // @description  Копирует данные задач Jira и позволяет отмечать задачи на ревью
 // @author       DundIIR
 // @match        https://jira.silaunion.ru/*
@@ -37,7 +37,7 @@
     }
 
     function isReviewName(name) {
-        return /^(?:on\s+review|review|ревью|на\s+ревью)$/i.test((name || '').trim());
+        return /^(?:on\s+review|review|ревью|на\s+ревью|проверка)$/i.test((name || '').trim());
     }
 
     function getBoardReviewVisibility() {
