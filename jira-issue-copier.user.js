@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Кнопки копирования задач Jira
 // @namespace    http://tampermonkey.net/
-// @version      1.3.5
+// @version      1.4.5
 // @description  Копирует данные задач Jira и позволяет отмечать задачи на ревью
 // @author       DundIIR
 // @match        https://jira.silaunion.ru/*
